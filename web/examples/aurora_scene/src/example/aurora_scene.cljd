@@ -1,5 +1,5 @@
 (ns example.aurora-scene
-  "An aurora over the mountains: ribbons of light drift across a star field. Tap to send a flash through the sky."
+  "Ribbons of light drift across a star field. Tap to send a flash through the sky."
   (:require
    ["package:flutter/material.dart" :as m]
    ["dart:math" :as math]

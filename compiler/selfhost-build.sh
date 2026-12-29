@@ -41,7 +41,7 @@ for ns in cljd.reader cljd.compiler cljdpad.host-fns cljdpad.selfhosted; do reco
 # which needs a DOM and so cannot run in a worker.
 out=../web/build/cljd-wasm
 mkdir -p "$out"
-dart_sdk="$(dirname "$(dirname "$(which flutter)")")/bin/cache"
+dart_sdk="$(dirname "$(dirname "$(readlink -f "$(which flutter)")")")/bin/cache"
 "$dart_sdk/dart-sdk/bin/dart" compile wasm --packages=.dart_tool/package_config.json \
   --extra-compiler-option=--platform="$dart_sdk/flutter_web_sdk/kernel/dart2wasm_platform.dill" \
   -O2 -Ddart.vm.product=true -Ddart.vm.profile=false \

@@ -1,5 +1,5 @@
 (ns example.pendulum-scene
-  "A row of pendulums swinging on their own: watch the long ones slow down and the short ones keep time."
+  "A row of pendulums swinging on their own: the long ones keep slow time, the short ones race ahead."
   (:require
    ["package:flutter/material.dart" :as m]
    ["dart:math" :as math]

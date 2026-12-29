@@ -30,6 +30,22 @@ fi
 python3 web/tool/inject_sdk_pkg.py web/build/dartpad_sdk flutter_gpu "$flutter_root"
 python3 web/tool/inject_pkg_assets.py web/build/dartpad_sdk compiler/.dart_tool/package_config.json
 
+# flutter_scene's engine shader bundles are compiled by its build hook and ship
+# empty in the pub package. Build them in a throwaway app (the hook runs during
+# `flutter build web`) so the SDK can serve them for web.
+tmp=/tmp/fscene_hook_bundles
+rm -rf "$tmp" && mkdir -p "$tmp"
+(
+  cd "$tmp"
+  flutter create --project-name fscene_hook_bundles --platforms web . >/dev/null
+  flutter pub add flutter_scene >/dev/null
+  dart run flutter_scene:init >/dev/null
+  flutter build web --debug >/dev/null || flutter build web --debug >/dev/null
+)
+cp -r "$tmp"/build/web/assets/packages/flutter_scene/flutter_scene_generated/. \
+  web/build/dartpad_sdk/assets/packages/flutter_scene/flutter_scene_generated/
+rm -rf "$tmp"
+
 # The JVM compile service compiles the cljd runtime and builds the
 # self-hosted compiler's inputs. It is only needed during the build.
 (cd compiler && CLJDPAD_DEV=1 exec clojure -M:serve "$port") > /tmp/cljdpad-build-service.log 2>&1 &

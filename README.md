@@ -43,8 +43,8 @@ Web Worker. The console says which compiler handled each run.
   - `src/cljd_worker.js`: runs the self-hosted cljd compiler, which
     `compiler/selfhost-build.sh` builds into `build/cljd-wasm/`.
   - `src/sw.js`: serves the large precompressed files on static hosts.
-  - `examples/`: the playground's own examples, listed before the upstream
-    samples (each is `<name>/src/.../*.cljd`).
+  - `examples/`: the playground's own examples, listed after the upstream
+    samples, with the scene examples last (each is `<name>/src/.../*.cljd`).
   - `tool/build.mjs`: builds `build/`, including `samples.json` from
     `examples/` and the ClojureDart repo's samples.
   - `tool/smoke.mjs`: runs every sample in Chromium, prints which compiler

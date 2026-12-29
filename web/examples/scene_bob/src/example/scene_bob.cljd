@@ -21,6 +21,8 @@
        scene
        .camera
        (s/PerspectiveCamera .position (vm/Vector3 0 0 5) .target (vm/Vector3 0 0 0))
+       .errorBuilder
+       (fn [_ e _retry] (m/Text (str "scene resources failed: " e)))
        .onTick
        (fn [elapsed dt]
          (when-not @attached
@@ -31,6 +33,7 @@
          nil))))) 
 
 (defn main []
+  (s/FlutterScene.ensureInitialized)
   (f/run
     (m/MaterialApp
       .title "Scene bob"

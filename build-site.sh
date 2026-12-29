@@ -28,6 +28,7 @@ fi
 # dartpad setup bundles only the SDK packages it knows about; flutter_gpu (and
 # anything else under bin/cache/pkg) is missing, so add it back for flutter_scene.
 python3 web/tool/inject_sdk_pkg.py web/build/dartpad_sdk flutter_gpu "$flutter_root"
+python3 web/tool/inject_pkg_assets.py web/build/dartpad_sdk compiler/.dart_tool/package_config.json
 
 # The JVM compile service compiles the cljd runtime and builds the
 # self-hosted compiler's inputs. It is only needed during the build.

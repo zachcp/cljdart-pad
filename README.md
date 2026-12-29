@@ -82,7 +82,9 @@ files listed in `precompressed.json`.
 The worker revalidates fixed asset URLs and startup waits for worker updates,
 so returning visitors receive the SDK that matches the deployed runtime.
 
-Cmd/Ctrl-Enter runs (hot reload), Shift-Cmd/Ctrl-Enter hot restarts. The
+Cmd/Ctrl-Enter runs (hot reload), Shift-Cmd/Ctrl-Enter hot restarts. Run
+hot restarts on its own when a top-level `def` value changed, since Dart hot
+reload keeps the values of top-level fields it already computed. The
 browser tab needs ~2 GB of memory while DDC compiles Flutter.
 
 To also compile on the server code the in-browser compiler can't handle (Dart

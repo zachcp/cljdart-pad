@@ -14,6 +14,11 @@
 
 (def scratch-dir "scratch")
 
+;; Each compile gets a new recompile count, which cljd appends to top-level
+;; def names (home$v3). Dart hot reload keeps the value of a global field it
+;; already initialized, so without a new name an edited def keeps its old value.
+(def ^:private compile-count (atom 0))
+
 ;; Namespaces precompiled at startup and shipped to the browser once.
 (def runtime-nses '[cljd.core cljd.string cljd.flutter cljd.walk cljd.set cljd.dart.isolates])
 
@@ -52,7 +57,7 @@
         file (io/file scratch-dir cljd-path)]
     (io/make-parents file)
     (spit file source)
-    (compiler/recompile #{ns} 0)
+    (compiler/recompile #{ns} (swap! compile-count inc))
     {:ns (str ns)
      :lib (subs (get-in @compiler/nses [ns :lib]) (count compiler/*lib-path*))
      :files (lib-files (cons ns (for [k (keys @compiler/nses)

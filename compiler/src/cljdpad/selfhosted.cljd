@@ -69,6 +69,11 @@
     (interpose "\n")
     (apply str)))
 
+;; Each compile gets a new recompile count, which cljd appends to top-level
+;; def names (home$v3). Dart hot reload keeps the value of a global field it
+;; already initialized, so without a new name an edited def keeps its old value.
+(def ^:private compile-count (atom 0))
+
 (def stack-traces
   "When true, compile errors include the Dart stack trace."
   (atom false))
@@ -89,7 +94,7 @@
             libs (atom {})]
         (binding [c/*find-source* #(when (= % path) source)
                   c/*write-lib* (fn [lib text] (swap! libs assoc lib text))]
-          (c/recompile #{ns} 0))
+          (c/recompile #{ns} (swap! compile-count inc)))
         (let [lib (get-in @c/nses [ns :lib])]
           #dart [(str ns) (subs lib (count "lib/")) (get @libs lib)])))
     (catch Object e st

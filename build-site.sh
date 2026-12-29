@@ -42,11 +42,14 @@ rm -rf "$tmp" && mkdir -p "$tmp"
   for p in flutter_web_plugins flutter_localizations integration_test; do flutter pub add "$p" --sdk=flutter >/dev/null; done
   flutter pub add material_ui cupertino_ui cupertino_icons flutter_scene >/dev/null
   dart run flutter_scene:init >/dev/null
+  mkdir -p assets
+  curl -fsSL -o assets/dash.glb https://raw.githubusercontent.com/bdero/flutter_scene/master/examples/assets_src/dash.glb
+  python3 "$root/web/tool/add_app_asset.py" pubspec.yaml assets/dash.glb
   flutter build web --debug >/dev/null || flutter build web --debug >/dev/null
 )
-gen="$tmp"/build/web/assets/packages/flutter_scene/flutter_scene_generated
-cp -r "$gen"/. web/build/dartpad_sdk/assets/packages/flutter_scene/flutter_scene_generated/
-cp "$tmp"/build/web/assets/AssetManifest.bin web/build/dartpad_sdk/assets/AssetManifest.bin
+# Keep the manifest and its files together, including app-generated scenes,
+# engine bundles, package data, and the raw Dash asset used by the example.
+cp -r "$tmp"/build/web/assets/. web/build/dartpad_sdk/assets/
 rm -rf "$tmp"
 
 # Scene discovers generated manifests through Flutter's asset index. Assets

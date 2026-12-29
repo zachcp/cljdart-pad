@@ -67,6 +67,15 @@ precompiles the runtime into the SDK, which saves the browser about 4 s on
 the first run. The result needs no server: ClojureDart and Dart both compile
 in the browser.
 
+Flutter Scene shaders are built by a temporary Flutter app that runs the
+package build hook. After copying those outputs into the DartPad SDK,
+`web/tool/index_pkg_assets.py` registers the package assets in both
+`AssetManifest.bin` and `AssetManifest.bin.json`. Scene discovers its generated
+manifest through this index; serving the shader files alone is insufficient.
+The Dash example loads its GLB from the SDK's local assets and waits for the
+model before revealing the scene. Its console reports resource and model load
+times separately.
+
 Large files ship only gzipped. Static hosts can't send them with
 `Content-Encoding`, so `web/src/sw.js`, a service worker, decompresses the
 files listed in `precompressed.json`.
@@ -89,6 +98,15 @@ request, starts every sample from the built site in Chromium, and deploys
 `main` to GitHub Pages. In the repository's settings, set Pages' source to
 "GitHub Actions". A cold build takes about 15 minutes; caches cut that by
 reusing the DartPad SDK and dependencies.
+
+Scene smoke checks also wait for a rendered frame and Dash's model load, and
+fail on resource errors or empty scenes. To run just these checks against the
+deployed site:
+
+```sh
+cd web
+CLJDPAD_SCENES_ONLY=1 node tool/smoke.mjs https://zachcp.github.io/cljdart-pad/
+```
 
 ## Self-hosted compiler (no JVM)
 

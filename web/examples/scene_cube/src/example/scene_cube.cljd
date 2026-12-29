@@ -11,8 +11,8 @@
   (f/widget
    :managed [scene (s/Scene.)
              mesh (s/Mesh (s/CuboidGeometry (vm/Vector3 1 1 1) .debugColors true)
-                          (s/UnlitMaterial.))
-             node (s/Node .mesh mesh)]
+                          (s/UnlitMaterial.)) :dispose false
+             node (s/Node .mesh mesh) :dispose false]
    :let [attached (atom false)]
    (m/Scaffold
      .appBar (m/AppBar .title (m/Text "Scene cube"))

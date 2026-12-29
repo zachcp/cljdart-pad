@@ -38,13 +38,20 @@ rm -rf "$tmp" && mkdir -p "$tmp"
 (
   cd "$tmp"
   flutter create --project-name fscene_hook_bundles --platforms web . >/dev/null
-  flutter pub add flutter_scene >/dev/null
+  flutter pub remove flutter_lints >/dev/null 2>&1 || true
+  for p in flutter_web_plugins flutter_localizations integration_test; do flutter pub add "$p" --sdk=flutter >/dev/null; done
+  flutter pub add material_ui cupertino_ui cupertino_icons flutter_scene >/dev/null
   dart run flutter_scene:init >/dev/null
   flutter build web --debug >/dev/null || flutter build web --debug >/dev/null
 )
-cp -r "$tmp"/build/web/assets/packages/flutter_scene/flutter_scene_generated/. \
-  web/build/dartpad_sdk/assets/packages/flutter_scene/flutter_scene_generated/
+gen="$tmp"/build/web/assets/packages/flutter_scene/flutter_scene_generated
+cp -r "$gen"/. web/build/dartpad_sdk/assets/packages/flutter_scene/flutter_scene_generated/
+cp "$tmp"/build/web/assets/AssetManifest.bin web/build/dartpad_sdk/assets/AssetManifest.bin
 rm -rf "$tmp"
+
+# Scene discovers generated manifests through Flutter's asset index. Assets
+# copied after dartpad setup must be registered in both native and web indexes.
+python3 web/tool/index_pkg_assets.py web/build/dartpad_sdk
 
 # The JVM compile service compiles the cljd runtime and builds the
 # self-hosted compiler's inputs. It is only needed during the build.

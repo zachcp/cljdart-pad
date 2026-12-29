@@ -12,7 +12,7 @@ const types = {
 };
 
 let precompressed;
-const listed = () => (precompressed ??= fetch('precompressed.json')
+const listed = () => (precompressed ??= fetch('precompressed.json', { cache: 'no-cache' })
   .then((r) => (r.ok ? r.json() : []))
   .then((paths) => new Set(paths.map((p) => new URL(p, self.registration.scope).pathname)))
   .catch(() => new Set()));
@@ -24,12 +24,16 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;
   e.respondWith((async () => {
-    if (!(await listed()).has(url.pathname)) return fetch(e.request);
-    const gz = await fetch(url.pathname + '.gz');
+    // Pages caches fixed filenames. Revalidate them so a newly deployed
+    // runtime cannot boot against an older SDK tarball or module summary.
+    if (!(await listed()).has(url.pathname)) return fetch(e.request, { cache: 'no-cache' });
+    const compressedUrl = new URL(url);
+    compressedUrl.pathname += '.gz';
+    const gz = await fetch(compressedUrl, { cache: 'no-cache' });
     if (!gz.ok) return gz;
     const type = types[url.pathname.split('.').pop()] ?? 'application/octet-stream';
     return new Response(gz.body.pipeThrough(new DecompressionStream('gzip')), {
-      headers: { 'content-type': type },
+      headers: { 'content-type': type, 'cache-control': 'no-cache' },
     });
   })());
 });

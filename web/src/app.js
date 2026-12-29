@@ -9,6 +9,7 @@ import { history, historyKeymap, defaultKeymap } from '@codemirror/commands';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { tags as t } from '@lezer/highlight';
 import { default_extensions, complete_keymap } from '@nextjournal/clojure-mode';
+import { prepareServiceWorker } from './service_worker.js';
 
 const $ = (id) => document.getElementById(id);
 const ui = {
@@ -169,10 +170,7 @@ const bridge = new Promise((resolve) => {
 // this page; on the first visit that takes one round of install and claim.
 const serviceWorker = (async () => {
   try {
-    await navigator.serviceWorker.register('sw.js');
-    if (!navigator.serviceWorker.controller) {
-      await new Promise((r) => navigator.serviceWorker.addEventListener('controllerchange', r, { once: true }));
-    }
+    await prepareServiceWorker();
   } catch (e) {
     log('warn', `No service worker (${e.message ?? e}); large SDK files load uncompressed on static hosts.`);
   }

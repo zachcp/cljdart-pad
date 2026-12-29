@@ -79,6 +79,8 @@ times separately.
 Large files ship only gzipped. Static hosts can't send them with
 `Content-Encoding`, so `web/src/sw.js`, a service worker, decompresses the
 files listed in `precompressed.json`.
+The worker revalidates fixed asset URLs and startup waits for worker updates,
+so returning visitors receive the SDK that matches the deployed runtime.
 
 Cmd/Ctrl-Enter runs (hot reload), Shift-Cmd/Ctrl-Enter hot restarts. The
 browser tab needs ~2 GB of memory while DDC compiles Flutter.

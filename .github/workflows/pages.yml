@@ -61,6 +61,7 @@ jobs:
         working-directory: web
         run: |
           npx playwright install --with-deps chromium
+          node tool/sw-smoke.mjs
           (cd ../site && python3 -m http.server 8000 > /dev/null 2>&1 &)
           node tool/smoke.mjs http://localhost:8000/
 

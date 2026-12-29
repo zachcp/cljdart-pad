@@ -1,0 +1,92 @@
+(ns example.aurora-scene
+  "An aurora over the mountains: ribbons of light drift across a star field. Tap to send a flash through the sky."
+  (:require
+   ["package:flutter/material.dart" :as m]
+   ["dart:math" :as math]
+   [cljd.flutter :as f]))
+
+(def t (atom 0.0))
+(def flashes (atom []))
+
+(def stars
+  (mapv (fn [_] [(rand 1.0) (rand 1.0) (rand 1.0)]) (range 80)))
+
+(defn step-aurora [dt]
+  (swap! t + dt)
+  (swap! flashes
+         (fn [fs]
+           (filterv (fn [f] (< (:age f) 1.2))
+                    (mapv (fn [f] (update f :age + dt)) fs))))
+  nil)
+
+(def aurora-painter
+  (reify :extends m/CustomPainter
+    (paint [this canvas size]
+      (let [w (.-width size)
+            h (.-height size)
+            time @t
+            sky (doto (m/Paint)
+                  (-> .-color (set! (m/Color.fromRGBO 4 6 18 1.0)))
+                  (-> .-style (set! m/PaintingStyle.fill)))]
+        (.drawRect canvas (m/Rect.fromLTWH 0 0 w h) sky)
+        (doseq [[px py pt] stars]
+          (let [x (* px w)
+                y (* py h)
+                tw (+ 0.15 (* 0.6 (math/sin (+ (* pt 40.0) (* time 3.0)))))]
+            (when (> tw 0.25)
+              (let [c (doto (m/Paint)
+                        (-> .-color (set! (m/Color.fromRGBO 180 200 240 (* tw 0.9)))))]
+                (.drawCircle canvas (m/Offset x y) (+ 0.6 (* tw 1.4)) c)))))
+        (doseq [band (range 3)]
+          (let [base (+ 220.0 (* band 90.0))
+                amp (+ 26.0 (* band 8.0))
+                freq (+ 0.012 (* band 0.004))
+                speed (+ 1.4 (* band 0.9))
+                phase (+ (* band 2.0) (* time speed))
+                alpha (m/Color.fromRGBO 60 (* band 90) 200 (+ 0.08 (* band 0.06)))
+                pts (mapv (fn [x]
+                            (m/Offset x (+ base (* amp (math/sin (+ (* freq x) phase))))))
+                          (range 0.0 w 12.0))
+                pairs (partition 2 1 pts)]
+            (doseq [[a b] pairs]
+              (let [c (doto (m/Paint)
+                        (-> .-color (set! alpha))
+                        (-> .-strokeWidth (set! (+ 3.0 (* band 4.0)))))]
+                (.drawLine canvas a b c)))))
+        (doseq [f @flashes]
+          (let [r (* (:age f) 400.0)
+                c (doto (m/Paint)
+                    (-> .-color (set! (m/Color.fromRGBO 255 255 255 (- 0.5 (* 0.4 (:age f))))))
+                    (-> .-style (set! m/PaintingStyle.stroke))
+                    (-> .-strokeWidth (set! 3.0)))]
+            (.drawCircle canvas (m/Offset (:x f) (:y f)) r c))))
+      nil)
+    (shouldRepaint [this _] true)))
+
+(defn scene []
+  (f/widget
+   :vsync vsync
+   :managed [tick (doto (m/AnimationController
+                           .duration (dart:core/Duration .milliseconds 2400)
+                           .vsync vsync)
+                      (.addListener (fn [] (step-aurora 0.016)))
+                      (.repeat))]
+   (m/Scaffold
+     .appBar (m/AppBar .title (m/Text "Aurora scene"))
+     .body
+     (m/GestureDetector
+       .onTapUp (fn [^m/TapUpDetails d]
+                  (let [^m/Offset {:flds [dx dy]} (.-localPosition d)]
+                    (swap! flashes conj {:x dx :y dy :age 0.0}))
+                  nil)
+       .child
+       (m/CustomPaint
+         .size (m/Size double/infinity double/infinity)
+         .painter aurora-painter)))))
+
+(defn main []
+  (f/run
+    (m/MaterialApp
+      .title "Aurora"
+      .theme (m/ThemeData .brightness m/Brightness.dark .colorSchemeSeed m/Colors.indigo .useMaterial3 true)
+      .home (scene))))

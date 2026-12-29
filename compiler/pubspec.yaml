@@ -1,0 +1,16 @@
+# Dart project the cljd analyzer resolves `package:` requires against.
+# Packages listed here are the ones playground code can require.
+name: cljdpad_compile
+publish_to: none
+environment:
+  sdk: ^3.14.0
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  http: ^1.2.0
+  go_router: ^17.0.0
+  vector_math: ^2.1.4
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

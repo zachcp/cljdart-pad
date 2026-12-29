@@ -1,0 +1,818 @@
+diff --git a/clj/src/cljd/compiler.cljc b/clj/src/cljd/compiler.cljc
+index bbd84fe..705c111 100644
+--- a/clj/src/cljd/compiler.cljc
++++ b/clj/src/cljd/compiler.cljc
+@@ -9,8 +9,8 @@
+ (ns cljd.compiler
+   (:refer-clojure :exclude [macroexpand macroexpand-1 munge compile read])
+   (:require [clojure.string :as str]
+-            [clojure.java.io :as io]
+-            [clojure.edn :as edn]))
++            #?@(:cljd [[cljd.reader :as reader] ["dart:convert" :as convert]]
++                :clj [[clojure.java.io :as io] [clojure.edn :as edn]])))
+ 
+ (defmacro ^:private imply=> [a b] `(or (not ~a) ~b))
+ 
+@@ -19,7 +19,7 @@
+ (defmacro ^:private blaming [msg & body]
+   `(try
+      ~@body
+-     (catch Exception e#
++     (catch #?(:cljd Object :clj Exception) e#
+        (throw (ex-info ~msg {} e#)))))
+ 
+ (defmacro ^:private warp->> [& forms]
+@@ -31,17 +31,18 @@
+   (warp->>
+     (let [a (name a) b (name b)])
+     (loop [i 0 j 0 na 0 nb 0])
+-    (let [da (if (< i (.length a)) (long (.charAt a i)) -1)])
++    (let [da (if (< i (count a)) (long #?(:cljd (.codeUnitAt a i) :clj (.charAt a i))) -1)])
+     (if (<= 48 da 57) (recur (inc i) j (+ da -48 (* 10 na)) nb))
+-    (let [db (if (< j (.length b)) (long (.charAt b j)) -1)])
++    (let [db (if (< j (count b)) (long #?(:cljd (.codeUnitAt b j) :clj (.charAt b j))) -1)])
+     (if (<= 48 db 57) (recur i (inc j) na (+ db -48 (* 10 nb))))
+     (if (not= na nb) (- na nb))
+     (if (not= da db) (- da db))
+     (if (= -1 da) 0)
+     (recur (inc i) (inc j) 0 0)))
+ 
+-(defn read [opts in]
+-  (cljd.lang.LispReader/read in opts))
++#?(:clj
++   (defn read [opts in]
++     (cljd.lang.LispReader/read in opts)))
+ 
+ (def dc-void {:kind :class
+               :element-name        "void"
+@@ -166,19 +167,46 @@
+     (assoc m k (f v))
+     m))
+ 
+-(declare ^:dynamic ^java.io.Writer *dart-out*)
+-(declare ^:dynamic *source-map*)
+-(declare ^:dynamic *url*)
++#?(:cljd (def ^:dynamic ^StringSink *dart-out* (StringBuffer))
++   :clj (declare ^:dynamic ^java.io.Writer *dart-out*))
++#?(:cljd (def ^:dynamic *source-map* nil) :clj (declare ^:dynamic *source-map*))
++#?(:cljd (def ^:dynamic *url* nil) :clj (declare ^:dynamic *url*))
+ 
+ (defmacro with-dart-str [& body]
+-  `(let [w# (java.io.StringWriter.)]
++  `(let [w# #?(:cljd (StringBuffer) :clj (java.io.StringWriter.))]
+      (binding [*dart-out* w#]
+        ~@body)
+      (.toString w#)))
+ 
++#?(:cljd
++   (deftype LineNumberingWriter [^StringSink out ^:mutable ^int line ^:mutable ^int column]
++     StringSink
++     (write [this obj]
++       (let [s (str obj)]
++         (.write out s)
++         (dotimes [i (.-length s)]
++           (if (== 10 (.codeUnitAt s i))
++             (do (set! line (inc line)) (set! column 0))
++             (set! column (inc column))))))
++     (writeAll [this objs ... sep ""]
++       (.write this (.join (.map ^Iterable objs #(str %)) sep)))
++     (writeln [this ... obj ""]
++       (.write this (str obj "\n")))
++     (writeCharCode [this c]
++       (.write this (String/fromCharCode c)))))
++
++(defn- writer-line [w]
++  #?(:cljd (.-line ^LineNumberingWriter w) :clj (.getLine ^cljd.lang.LineNumberingWriter w)))
++
++(defn- writer-column [w]
++  #?(:cljd (.-column ^LineNumberingWriter w) :clj (.getColumn ^cljd.lang.LineNumberingWriter w)))
++
++(defn- line-numbering-writer? [w]
++  (instance? #?(:cljd LineNumberingWriter :clj cljd.lang.LineNumberingWriter) w))
++
+ (defmacro with-dart-code [slug & body]
+-  `(let [sw# (java.io.StringWriter.)
+-         lnw# (cljd.lang.LineNumberingWriter. sw#)]
++  `(let [sw# #?(:cljd (StringBuffer) :clj (java.io.StringWriter.))
++         lnw# #?(:cljd (LineNumberingWriter sw# 1 0) :clj (cljd.lang.LineNumberingWriter. sw#))]
+      (binding [*dart-out* lnw#
+                *source-map* [[1 0 {:line 1 :column 1 :file *file* :url *url*}]]]
+        ~@body
+@@ -190,13 +218,13 @@
+ ;;
+ ;; [lib element] returns a full map
+ 
+-(declare
++(#?(:cljd def :clj declare)
+   ^{:dynamic true
+     :doc "dynamically bound fn to retrieve types and libs information
+   [lib] returns nil if no such lib or a map with an optional
+   :private key mapped to true when the lib is private.
+   [lib element] returns a full map TBD."}
+-  analyzer-info)
++  analyzer-info #?@(:cljd [nil]))
+ 
+ (def ^:dynamic *expected-dart-version* nil)
+ 
+@@ -212,8 +240,11 @@
+     [(parse-long major) (parse-long minor) (parse-long patch) tag]
+     (throw (ex-info "Can't determine the Dart SDK version." {:output output}))))
+ 
+-
++#?(:clj
+ (defn mk-live-analyzer-info
++  "Returns analyzer-info backed by the analyzer.dart helper process p.
++  Its metadata holds ::cache, an atom of every answer, in the shape
++  mk-dead-analyzer-info takes."
+   [^Process p]
+   (let [stdin (java.io.OutputStreamWriter. (.getOutputStream p) "UTF-8")
+         stdout (clojure.lang.LineNumberingPushbackReader.
+@@ -259,7 +290,7 @@
+               (let [r (edn/read stdout)]
+                 (swap! cache assoc args r)
+                 r)))))
+-    (fn
++    (with-meta (fn
+       ([lib]
+        (when (some-> lib (str/starts-with? "lib/cljd-out") not)
+          (let [c @cache
+@@ -293,10 +324,24 @@
+                    ;; We *don't* cache local-lib
+                    (dissoc r :local-lib)
+                    (do (swap! cache assoc-in [lib element] r)
+-                       r)))))))))))
++                       r))))))))) {::cache cache}))))
+ 
+ 
+ (def ^:dynamic *hosted* false)
++
++(def ^:dynamic *emit-host-fns*
++  "When true, each def's :inline, :inline-pred, and non-set :inline-arities
++  is also emitted as a companion def named sym$inline (and so on), so a
++  self-hosted compiler can call them without a JVM host."
++  false)
++
++(declare munge-str)
++
++(defn host-fn-name
++  "Name of the companion def emitted for (get (meta sym) k). Readable as a
++  symbol whatever sym is (cljd.core// has :inline-arities)."
++  [sym k]
++  (symbol (str "host-fn$" (name k) "$" (munge-str sym))))
+ (def ^:dynamic *host-eval* false)
+ 
+ (def ^:dynamic ^String *lib-path* "lib/")
+@@ -306,6 +351,8 @@
+    Defaults to \"cljd-out/\"."
+   "cljd-out/")
+ 
++#?(:cljd (def ^:dynamic *file* "NO_SOURCE_PATH"))
++
+ (def ^:dynamic *source-info* {})
+ (defn source-info []
+   (let [{:keys [line column]} *source-info*]
+@@ -315,7 +362,9 @@
+ 
+ (defn- replace-all [^String s regexp f]
+   #?(:cljd
+-     (.replaceAllMapped s regexp f)
++     ;; Like clojure.string/replace, f gets the match, or a vector of the
++     ;; match and its groups.
++     (.replaceAllMapped s regexp #(str (f (re-groups %))))
+      :clj
+      (str/replace s regexp f)))
+ 
+@@ -391,10 +440,10 @@
+      ArgumentError dart:core/ArgumentError,
+      List dart:core/List}})
+ 
+-(declare ^:dynamic *current-ns*)
++#?(:cljd (def ^:dynamic *current-ns* nil) :clj (declare ^:dynamic *current-ns*))
+ (def ^:dynamic *loading-nses* {})
+ 
+-(declare ^:dynamic dynamic-warning)
++#?(:cljd (def ^:dynamic dynamic-warning nil) :clj (declare ^:dynamic dynamic-warning))
+ 
+ (defn on-dynamic-warn [& args] (apply println "DYNAMIC WARNING:" args))
+ 
+@@ -758,6 +807,18 @@
+    " "    "$SPACE_"
+    ","    "$COMMA_"})
+ 
++(defn- hex-code-units
++  "Upper-case hex of each UTF-16 code unit of s."
++  [s]
++  #?(:cljd (map #(.toUpperCase (.toRadixString ^int % 16)) (.-codeUnits ^String s))
++     :clj (map #(-> % int Long/toHexString .toUpperCase) s)))
++
++(defn- u32-base36
++  "The low 32 bits of n, unsigned, in base 36."
++  [n]
++  #?(:cljd (.toRadixString (bit-and n 0xFFFFFFFF) 36)
++     :clj (Integer/toUnsignedString (unchecked-int n) 36)))
++
+ (defn munge-str
+   "Returns a dart-safe id as string."
+   [x]
+@@ -771,8 +832,7 @@
+             (if (= "__auto__" x) "$AUTO_")
+             (or (char-map x))
+             (str "$u"
+-              ;; TODO SELFHOST :cljd version
+-              (str/join "_$u" (map #(-> % int Long/toHexString .toUpperCase) x))
++              (str/join "_$u" (hex-code-units x))
+               "_")))))))
+ 
+ (defn quote-dart-type
+@@ -788,8 +848,7 @@
+                 "_" x
+                 (char-map x)))
+           (str "$u"
+-            ;; TODO SELFHOST :cljd version
+-            (str/join "_$u" (map #(-> % int Long/toHexString .toUpperCase) x))
++            (str/join "_$u" (hex-code-units x))
+             "_"))))))
+ 
+ (defn munge
+@@ -804,15 +863,15 @@
+      (dart-meta sym env))))
+ 
+ (defn munge* [dart-names]
+-  (let [sb (StringBuilder. "$C$")]
++  (let [sb #?(:cljd (StringBuffer "$C$") :clj (StringBuilder. "$C$"))]
+     (reduce
+       (fn [need-sep ^String dart-name]
+         (when (and need-sep (not (.startsWith dart-name "$C$")))
+-          (.append sb "$$"))
+-        (.append sb dart-name)
++          (#?(:cljd .write :clj .append) sb "$$"))
++        (#?(:cljd .write :clj .append) sb dart-name)
+         (not (.endsWith dart-name "$D$")))
+       false (map name dart-names))
+-    (.append sb "$D$")
++    (#?(:cljd .write :clj .append) sb "$D$")
+     (symbol (.toString sb))))
+ 
+ (defn- dont-munge [sym suffix]
+@@ -1083,12 +1142,12 @@
+         nparams (count type-params)
+         type-env (cond
+                    (= nargs nparams)
+-                   (zipmap (map :element-name type-params) (:type-parameters class))
++                   (zipmap (map :element-name type-params) type-args)
+                    (zero? nargs)
+                    (zipmap (map :element-name type-params)
+                      (repeat (resolve-type 'dart:core/dynamic #{})))
+                    :else
+-                   (throw (Exception. (str "Expecting " nparams " type arguments to " class ", got " nargs "."))))]
++                   (throw (Exception. (str "Expecting " nparams " type arguments to " (:element-name function-info) ", got " nargs "."))))]
+     (actual-member
+       [#(or (when (:is-param %)
+               (cond-> (type-env (:element-name %))
+@@ -1240,7 +1299,7 @@
+   [options & valid-keys]
+   (when (seq (apply disj (apply hash-set (keys options)) valid-keys))
+     (throw
+-      (IllegalArgumentException.
++      (#?(:cljd ArgumentError :clj IllegalArgumentException.)
+         (apply str "Only these options are valid: "
+           (first valid-keys)
+           (map #(str ", " %) (rest valid-keys)))))))
+@@ -1320,7 +1379,7 @@
+     (let [[tag info] (resolve-symbol mm-name {})
+           _ (when-not (= tag :def)
+               (throw (Exception. (str mm-name " multi method not found."))))
+-          cname (munge (str mm-name (Integer/toUnsignedString (hash dispatch-val) 36)) {})]
++          cname (munge (str mm-name (u32-base36 (hash dispatch-val))) {})]
+       `(do
+          (deftype ~cname []
+            :type-only true
+@@ -1328,7 +1387,13 @@
+            (~'-invoke [_ tm#] (assoc! tm# ~dispatch-val (fn ~fn-tail))))
+          ~(list 'defmethod* cname (:ns info) (:name info) cname)))))
+ 
++(defn- no-host [what]
++  (ex-info (str what " needs a JVM host; the self-hosted compiler has none. "
++             "Define macros and :inline fns in precompiled namespaces.") {}))
++
+ (defn create-host-ns [ns-sym directives]
++  #?(:cljd (throw (no-host "Creating a host namespace"))
++  :clj
+   (let [sym (symbol (str ns-sym "$host"))]
+     (remove-ns sym)
+     (binding [*ns* *ns*
+@@ -1345,7 +1410,7 @@
+         (eval (list* 'ns sym directives)))
+       ;; NOTE: big trick here...
+       (require '[clojure.core :as cljd.core])
+-      *ns*)))
++      *ns*))))
+ 
+ (defn- hint-as [x tag]
+   (cond-> x (and tag (or (seq? x) (symbol? x))) (vary-meta assoc :tag tag)))
+@@ -1410,8 +1475,9 @@
+   (fn [& args]
+     (try
+       (apply f args)
+-      (catch Exception e
+-        (throw (Exception. (str "While expanding macro " sym ": " (.getMessage e)) e))))))
++      (catch #?(:cljd Object :clj Exception) e
++        (throw #?(:cljd (ex-info (str "While expanding macro " sym ": " (or (ex-message e) e)) {} e)
++                  :clj (Exception. (str "While expanding macro " sym ": " (.getMessage e)) e)))))))
+ 
+ (defn make-&env [env]
+   (assoc env :nses (assoc @nses :current-ns *current-ns*)
+@@ -1537,15 +1603,27 @@
+   (tree-some? #(= 'dart/await %) sequential? #(when-not (= (first %) 'dart/fn) %) x))
+ 
+ (deftype PrecompiledExpr [dartexpr props]
+-  clojure.lang.ILookup
+-  (valAt [this k] (get props k))
+-  (valAt [this k not-found] (get props k not-found))
+-  Object
+-  (hashCode [this] (bit-xor -1473665983 (hash dartexpr)))
+-  (equals [this that]
+-    (or (identical? this that)
+-      (and (instance? PrecompiledExpr that)
+-        (= dartexpr (.-dartexpr ^PrecompiledExpr that))))))
++  #?@(:cljd
++      [ILookup
++       (-lookup [this k] (get props k))
++       (-lookup [this k not-found] (get props k not-found))
++       IHash
++       (-hash [this] (bit-xor -1473665983 (hash dartexpr)))
++       IEquiv
++       (-equiv [this that]
++         (or (identical? this that)
++           (and (instance? PrecompiledExpr that)
++             (= dartexpr (.-dartexpr ^PrecompiledExpr that)))))]
++      :clj
++      [clojure.lang.ILookup
++       (valAt [this k] (get props k))
++       (valAt [this k not-found] (get props k not-found))
++       Object
++       (hashCode [this] (bit-xor -1473665983 (hash dartexpr)))
++       (equals [this that]
++         (or (identical? this that)
++           (and (instance? PrecompiledExpr that)
++             (= dartexpr (.-dartexpr ^PrecompiledExpr that)))))]))
+ 
+ (defn- nullable-type? [type]
+   (or (:nullable type)
+@@ -1624,7 +1702,7 @@
+                         dart/as (recur (second x))
+                         false))]
+       (when must-lift
+-        (let [[tmp :as binding] (dart-binding (with-meta 'cast {:dart/type type}) x env)]
++        (let [[tmp :as binding] (dart-binding (with-meta 'cast {:dart/type dart-type}) x env)]
+           [[binding] tmp])))
+     nil))
+ 
+@@ -2327,7 +2405,7 @@
+ (defn cljd-hash
+   "Returns the hash for x in cljd."
+   [x]
+-  (cljd-u32
++  #?(:cljd (hash x) :clj (cljd-u32
+     (cond
+       (nil? x) 0
+       (and (integer? x) (<= -0x100000000 x 0xFFFFFFFF)) (hash x) ; safe between -2^31 to 2^32-1 both inclusive (TODO check in dartjs)
+@@ -2341,7 +2419,7 @@
+       (cljd-hash-combine
+         (or (some-> x namespace cljd-hash) 0)
+         (cljd-hash (name x)))
+-      :else (throw (ex-info (str "cljd-hash not implemented for " (class x)) {:x x})))))
++      :else (throw (ex-info (str "cljd-hash not implemented for " (class x)) {:x x}))))))
+ 
+ (defn emit-case* [[op expr clauses default] env]
+   (cond
+@@ -2553,8 +2631,8 @@
+ (defn- leaves
+   [branch? children tree]
+   ; reduced not properly handled
+-  (reify clojure.lang.IReduceInit
+-    (reduce [this rf init]
++  (reify #?(:cljd IReduce :clj clojure.lang.IReduceInit)
++    (#?(:cljd -reduce :clj reduce) [this rf init]
+       (letfn [(visit [acc x]
+                 (if (branch? x)
+                   (reduce visit acc (children x))
+@@ -2855,7 +2933,10 @@
+         msym (cond-> msym
+                tag (assoc :tag (relocatable-class-name tag)))]
+     (cond
+-      *host-eval* ; first def during host pass
++      ;; In Dart there is no host pass; predeclare (see load-input) defs
++      ;; with *host-eval* true and takes the :else branch.
++      #?@(:clj [*host-eval*]) ; first def during host pass
++      #?(:clj
+       (let [{:keys [host-ns]} (nses the-ns)
+             {:keys [inline-arities inline inline-pred macro-host-fn bootstrap-def]} msym
+             msym (cond-> msym (or inline-arities inline-pred macro-host-fn)
+@@ -2869,14 +2950,18 @@
+             (when-not (identical? (-> sym resolve meta :ns) *ns*)
+               (ns-unmap *ns* sym)) ; get rid of warnings
+             (eval bootstrap-def)))
+-        (assoc-in nses [the-ns sym] (assoc m :meta (merge msym (:meta m)))))
++        (assoc-in nses [the-ns sym] (assoc m :meta (merge msym (:meta m))))))
+       *hosted* ; second pass
+       (let [old-meta (select-keys (get-in nses [the-ns sym :meta])
+                         [:inline :inline-arities :inline-pred :macro-host-fn :bootstrap-def])]
+         (assoc-in nses [the-ns sym]
+           (assoc m :meta (merge msym (:meta m) old-meta))))
+       :else
+-      (assoc-in nses [the-ns sym] (assoc m :meta (merge msym (:meta m)))))))
++      (do
++        #?(:cljd
++           (when (some #(% msym) [:macro-host-fn :inline :inline-pred :bootstrap-def])
++             (throw (no-host (str "Defining macro or inline " sym)))))
++        (assoc-in nses [the-ns sym] (assoc m :meta (merge msym (:meta m))))))))
+ 
+ (defn do-typedef [nses old-sym sym]
+   (let [the-ns *current-ns*]
+@@ -3111,10 +3196,10 @@
+         ;; we know whether we need to close over the outermost values of this and super.
+         env (cond-> env outer-clj-this (assoc outer-clj-this that-this))
+         parsed-class-specs (parse-class-specs nil opts specs env)
+-        fingerprint (Integer/toUnsignedString
++        fingerprint (u32-base36
+                      (hash [(:canon-qname (:extends parsed-class-specs))
+                             (into #{} (map :canon-qname) (:implements parsed-class-specs))
+-                            (into #{} (map :canon-qname) (:mixins parsed-class-specs))]) 36)
++                            (into #{} (map :canon-qname) (:mixins parsed-class-specs))]))
+         class-name (anonymous-global
+                      (munge-str
+                        (str (if-some [var-name (:var-name opts)] "ifn" (or (:name-hint opts) "reify"))))
+@@ -3273,7 +3358,7 @@
+ 
+ (defn emit-defcontrib* [[_ contrib-name spec] env]
+   (let [dartname (munge contrib-name env)
+-        {:contrib/keys [expand] :as spec} (update spec :contrib/expand eval)
++        {:contrib/keys [expand] :as spec} (update spec :contrib/expand #?(:cljd (fn [_] (throw (no-host "defcontrib"))) :clj eval))
+         spec (assoc spec
+                :dart/name dartname
+                :dart/qname (dart-qualify dartname))]
+@@ -3440,16 +3525,21 @@
+     (into [] (repeat (count args) {:kind :positional
+                                    :type dc-dynamic}))))
+ 
+-(def ^:dynamic *recompile-count*)
++(def ^:dynamic *recompile-count* #?@(:cljd [nil]))
+ 
+ (defn tack-version
+   "When recompiling, adds a revision count to the name. Metadata is preserved."
+   [dartqname]
+-  (if-not (bound? #'*recompile-count*)
++  (if-not #?(:cljd (some? *recompile-count*) :clj (bound? #'*recompile-count*))
+     dartqname
+     (-> (str dartqname "$v" *recompile-count*) symbol (with-meta (meta dartqname)))))
+ 
+ (defn emit-def [[_ sym & doc-string?+expr :as form] env]
++  (when (and *emit-host-fns* (not *host-eval*))
++    (doseq [k [:inline :inline-pred :inline-arities]
++            :let [f (get (meta sym) k)]
++            :when (and (some? f) (not (set? f)))]
++      (emit-def (list 'def (host-fn-name sym k) f) env)))
+   (let [[doc-string expr]
+         (case (count doc-string?+expr)
+           0 nil
+@@ -3553,7 +3643,7 @@
+                     actual-function-type
+                     (actual-type function-type (zipmap type-params type-args))] ; TODO add parameters to type
+ 
+-                (with-meta (:qname v) {:dart/type (or (some-> (meta x) :tag emit-type) actual-function-type) ; Why this or ?
++                (with-meta (:qname v) {:dart/type (or (some-> (meta x) :tag (emit-type env)) actual-function-type) ; Why this or ?
+                                        :dart/fn-type :native
+                                        :dart/signature actual-function-type}))
+               :class (with-meta (:qname v) {:dart/class v})
+@@ -3686,7 +3776,7 @@
+             host-ns-directives
+             (for [[lib & {:keys [refer as] :as options}] require-specs
+                   :when (not (host-aliases as))
+-                  :let [host-ns (some-> (get @nses lib) :host-ns ns-name)]
++                  :let [host-ns #?(:cljd nil :clj (some-> (get @nses lib) :host-ns ns-name))]
+                   :when (and host-ns (not= ns-sym lib))
+                   :let [options
+                         (assoc options :refer
+@@ -3791,7 +3881,7 @@
+                    (list op bindings (slap-smap! expr)))
+                  dart-x)]
+     (cond-> dart-x
+-      (instance? clojure.lang.IObj dart-x) (with-meta
++      #?(:cljd (satisfies? IWithMeta dart-x) :clj (instance? clojure.lang.IObj dart-x)) (with-meta
+                                              (-> m
+                                                (merge *source-info*)
+                                                (conj {:file *file* :url *url*}))))))
+@@ -3823,13 +3913,15 @@
+              (symbol? x) (emit-symbol x env)
+              #?@(:clj [(char? x) (str x)])
+              (or (number? x) (boolean? x) (string? x)) x
+-             (instance? java.util.Date x)
+-             (let [[_ s] (re-matches #"#inst *\"(.*)\"" (pr-str x))]
+-               (emit (list 'dart:core/DateTime.parse s) env))
+-             (instance? java.util.regex.Pattern x)
++             (instance? #?(:cljd DateTime :clj java.util.Date) x)
++             #?(:cljd (emit (list 'dart:core/DateTime.parse (.toIso8601String ^DateTime x)) env)
++                :clj
++                (let [[_ s] (re-matches #"#inst *\"(.*)\"" (pr-str x))]
++                  (emit (list 'dart:core/DateTime.parse s) env)))
++             (instance? #?(:cljd RegExp :clj java.util.regex.Pattern) x)
+              (emit (list 'new 'dart:core/RegExp
+                      #_(list '. 'dart:core/RegExp 'escape (.pattern ^java.util.regex.Pattern x))
+-                     (.pattern ^java.util.regex.Pattern x)
++                     #?(:cljd (.-pattern ^RegExp x) :clj (.pattern ^java.util.regex.Pattern x))
+                      #_#_#_'.& :unicode true) env)
+              (keyword? x)
+              (emit (list 'cljd.core/Keyword. (namespace x) (name x) (cljd-hash x)) env)
+@@ -3905,11 +3997,12 @@
+        (cond-> dart-x
+          (false? const) (vary-meta assoc :dart/const false)
+          type (simple-cast type)))
+-     (catch Exception e
++     (catch #?(:cljd Object :clj Exception) e #?@(:cljd [st])
+        (throw
+          (if-some [stack (::emit-stack (ex-data e))]
+            (ex-info (ex-message e) (assoc (ex-data e) ::emit-stack (conj stack x)) (ex-cause e))
+-           (ex-info (str "Error while compiling " *file* " " (pr-str x)) {::emit-stack [x]} e)))))))
++           (ex-info (str "Error while compiling " *file* " " (pr-str x))
++             {::emit-stack [x] #?@(:cljd [::dart-stack-trace st])} e)))))))
+ 
+ (defn host-eval
+   [x]
+@@ -3960,7 +4053,7 @@
+                           (assoc :refresh! #(def-me! true))))))]
+               (def-me! false))
+             nil)))
+-      (catch Exception e
++      (catch #?(:cljd Object :clj Exception) e
+         (throw
+           (if-some [stack (::emit-stack (ex-data e))]
+             (ex-info (ex-message e) (assoc (ex-data e) ::emit-stack (conj stack x)) (ex-cause e))
+@@ -4198,8 +4291,8 @@
+                   (dart-print (name (aliases x x))))
+     (double? x)
+     (cond
+-      (Double/isNaN x) (dart-print "dc.double.nan")
+-      (Double/isInfinite x) (dart-print (if (pos? x)
++      (#?(:cljd .-isNaN :clj Double/isNaN) x) (dart-print "dc.double.nan")
++      (#?(:cljd .-isInfinite :clj Double/isInfinite) x) (dart-print (if (pos? x)
+                                           "dc.double.infinity"
+                                           "dc.double.negativeInfinity"))
+       :else (dart-print (str x)))
+@@ -4524,20 +4617,18 @@
+       :always (conj [line column source-info]))))
+ 
+ (defn append-source-map-entry! [source-info]
+-  (let [^cljd.lang.LineNumberingWriter lnw *dart-out*]
+-    (when-some [sm (append-source-map-entry *source-map* (.getLine lnw) (.getColumn lnw) source-info)]
++  (let [lnw *dart-out*]
++    (when-some [sm (append-source-map-entry *source-map* (writer-line lnw) (writer-column lnw) source-info)]
+       (let [prev-source-info (-> *source-map* peek peek)]
+         (set! *source-map* sm)
+         (fn []
+           (set! *source-map*
+             (conj *source-map*
+-              [(.getLine lnw) (.getColumn lnw) prev-source-info]))
++              [(writer-line lnw) (writer-column lnw) prev-source-info]))
+           prev-source-info)))))
+ 
+ (defmacro ^:private with-source-map [source-info & body]
+-  `(let [^cljd.lang.LineNumberingWriter lnw#
+-         (when (instance? cljd.lang.LineNumberingWriter *dart-out*)
+-           *dart-out*)
++  `(let [lnw# (line-numbering-writer? *dart-out*)
+ 
+          restore# (when lnw# (append-source-map-entry! ~source-info))
+ 
+@@ -4769,7 +4860,7 @@
+             (:statement locus)
+             (write val
+               (assignment-locus
+-                (binding [*dart-out* (java.io.StringWriter.)]
++                (binding [*dart-out* #?(:cljd (StringBuffer) :clj (java.io.StringWriter.))]
+                   (write target expr-locus aliases)
+                   (str *dart-out*)))
+               aliases)
+@@ -4930,8 +5021,8 @@
+              (let [{:keys [dart/code]} v]
+                (when-some [code (:dart/code v)]
+                  (let [_ (dart-println "\n// BEGIN" sym)
+-                       line (.getLine ^cljd.lang.LineNumberingWriter *dart-out*)
+-                       column (.getColumn ^cljd.lang.LineNumberingWriter *dart-out*)]
++                       line (writer-line *dart-out*)
++                       column (writer-column *dart-out*)]
+                    (dart-println (:str code))
+                    (dart-println "// END" sym)
+                    [line column code]))))))
+@@ -4999,12 +5090,65 @@
+     (resolveVar [_ sym] nil)))
+ 
+ (defmacro with-cljd-reader [& body]
+-  `(binding [*data-readers* (into *data-readers* dart-data-readers)
+-             *reader-resolver* cljd-resolver]
+-     ~@body))
+-
+-(defn load-input [in]
+-  #?(:clj
++  #?(:cljd
++     `(binding [*data-readers* (into *data-readers* dart-data-readers)
++                reader/*resolver* cljd-resolver]
++        ~@body)
++     :clj
++     `(binding [*data-readers* (into *data-readers* dart-data-readers)
++                *reader-resolver* cljd-resolver]
++        ~@body)))
++
++#?(:cljd
++   (defn read-all-forms
++     "Reads every form in the string s."
++     [^String s]
++     (let [result (volatile! [])
++           sink (.startChunkedConversion
++                  (reader/CljDecoder. #(reader/maybe-read % "" 0 0))
++                  (convert/ChunkedConversionSink.withCallback
++                    (fn [chunks] (vreset! result chunks))))]
++       (.add sink s)
++       (.close sink)
++       @result)))
++
++#?(:cljd
++   (defn- predeclare
++     "Defines the top-level defs of form before any form is emitted, so code
++     can refer to defs further down the file. On the JVM, the host pass does
++     this. Forms that fail to expand are left to the emit pass to report."
++     [form]
++     (try
++       (let [form (macroexpand {} form)]
++         (when (seq? form)
++           (case (when (symbol? (first form)) (first form))
++             def (binding [*host-eval* true] (emit-def form {}))
++             do (run! predeclare (next form))
++             nil)))
++       (catch Object _ nil))))
++
++(defn load-input
++  "Emits every form of in: a Reader on the JVM, a source string in Dart."
++  [in]
++  #?(:cljd
++     (with-cljd-reader
++       (binding [dynamic-warning on-dynamic-warn]
++         (let [forms (read-all-forms in)
++               ns-form? #(and (seq? %) (= 'ns (first %)))]
++           ;; Emit the ns form first, since macroexpansion needs its aliases,
++           ;; then predeclare. Emitting ns again would drop the predeclared defs.
++           (doseq [form forms]
++             (if (ns-form? form)
++               (binding [*locals-gen* {}] (emit form {}))
++               (binding [*locals-gen* {}] (predeclare form))))
++           (doseq [form forms :when (not (ns-form? form))]
++           (try
++             (binding [*locals-gen* {}] (emit form {}))
++             (catch Object e
++               (throw (if (::emit-stack (ex-data e))
++                        e
++                        (ex-info "Compilation error." {:form form} e)))))))))
++     :clj
+      (with-cljd-reader
+        (let [in (clojure.lang.LineNumberingPushbackReader. in)]
+          (binding [dynamic-warning on-dynamic-warn]
+@@ -5013,14 +5157,15 @@
+                (when-not (identical? form in)
+                  (try
+                    (binding [*locals-gen* {}] (emit form {}))
+-                   (catch Exception e
++                   (catch #?(:cljd Object :clj Exception) e
+                      (throw (if (::emit-stack (ex-data e))
+                               e
+                               (ex-info "Compilation error." {:form form} e)))))
+                  (recur)))))))))
+ 
+ (defn host-load-input [in]
+-  #?(:clj
++  #?(:cljd (throw (no-host "Host loading"))
++     :clj
+      (with-cljd-reader
+        (let [in (clojure.lang.LineNumberingPushbackReader. in)]
+          (binding [dynamic-warning on-dynamic-warn]
+@@ -5067,15 +5212,29 @@
+   (let [base (replace-all (name ns-name) #"[.-]" {"." "/" "-" "_"})]
+     [(str base ".cljd") (str base ".cljc")]))
+ 
++#?(:cljd
++   (def ^:dynamic *find-source*
++     "Takes a source path (such as \"acme/main.cljd\") and returns its text or nil."
++     (fn [_] nil)))
++
++#?(:cljd
++   (def ^:dynamic *write-lib*
++     "Takes a Dart library path and its text; called for each emitted library."
++     (fn [lib text] nil)))
++
+ (defn find-resource
+-  "Search for a file on the clojure path."
++  "Search for a file on the clojure path. In Dart, returns the source text."
+   [filename]
+-  (io/resource filename))
++  #?(:cljd (*find-source* filename) :clj (io/resource filename)))
+ 
+ (defn compile-url
+   "Compiles the resource at the specified url. file-path is purely indicative.
+-   Returns the libname."
+-  [^String file-path ^java.net.URL url]
++   Returns the libname. In Dart, url is the source text."
++  [^String file-path #?(:cljd url :clj ^java.net.URL url)]
++  #?(:cljd
++     (binding [*file* file-path *url* file-path]
++       (compile-input url))
++     :clj
+   (binding [*file* file-path
+             *url* url]
+     (when *hosted*
+@@ -5085,7 +5244,7 @@
+               :when refresh!]
+         (refresh!)))
+     (with-open [in (.openStream url)]
+-      (compile-input (java.io.InputStreamReader. in "UTF-8")))))
++      (compile-input (java.io.InputStreamReader. in "UTF-8"))))))
+ 
+ (defn compile-namespace [ns-name]
+   ;; iterate first on file variants then on paths, not the other way!
+@@ -5106,6 +5265,13 @@
+   (doseq [[ns {:keys [lib] :as ns-map}] @nses
+           :when (and (symbol? ns)
+                   (not (identical? ns-map (nses-before ns))))]
++    #?(:cljd
++       (let [sb (StringBuffer)]
++         (binding [*dart-out* (LineNumberingWriter sb 1 0)]
++           (let [smap (dump-ns ns ns-map)]
++             (swap! nses assoc-in [:libs lib :smap] smap)))
++         (*write-lib* lib (.toString sb)))
++       :clj
+     (with-open [out (-> (java.io.File. ^String lib)
+                        (doto (-> .getParentFile .mkdirs))
+                        java.io.FileOutputStream.
+@@ -5114,7 +5280,7 @@
+                        cljd.lang.LineNumberingWriter.)]
+       (binding [*dart-out* out]
+         (let [smap (dump-ns ns ns-map)]
+-          (swap! nses assoc-in [:libs lib :smap] smap))))))
++          (swap! nses assoc-in [:libs lib :smap] smap)))))))
+ 
+ (defmacro with-dump-modified-files
+   "Dump modified Dart files upon succesful execution of the body."
+@@ -5130,6 +5296,10 @@
+ 
+ (defn peek-ns
+   [in]
++  #?(:cljd
++     (with-cljd-reader
++       (some #(when (and (seq? %) (= 'ns (first %))) (second %)) (read-all-forms in)))
++     :clj
+   (with-open [in (io/reader in)]
+     (with-cljd-reader
+       (let [in (clojure.lang.LineNumberingPushbackReader. in)]
+@@ -5138,7 +5308,7 @@
+             (cond
+               (identical? form in) nil
+               (and (seq? form) (= 'ns (first form))) (second form)
+-              :else (recur))))))))
++              :else (recur)))))))))
+ 
+ (defn- transitive-closure [seeds f]
+   (loop [closure #{} todo (vec seeds)]
+@@ -5182,7 +5352,7 @@
+   (with-dump-modified-files
+     (let [nses-before @nses
+           dependants (fn [ns]
+-                       (let [lib (some-> nses-before ns :lib)]
++                       (let [lib (:lib (get nses-before ns))]
+                          (for [[ns {:keys [imports contribs]}] nses-before
+                                :when (and (get imports lib) (not (get contribs lib)))]
+                            ns)))
+@@ -5197,7 +5367,7 @@
+                   :when (nil? (@nses ns))]
+             ; recompiling via ns and not via url because cljd/cljc shadowing
+             (compile-namespace ns)))
+-        (catch Exception e
++        (catch #?(:cljd Object :clj Exception) e
+           (reset! nses nses-before) ; avoid messy states
+           (throw e))))))
+ 
+@@ -5226,7 +5396,7 @@
+                 ; we could reduce the amount of reloading/version bumping by
+                 ; tracking dependencies at the var/dart top-level level
+                 dependants (fn [ns]
+-                             (let [lib (some-> nses-before ns :lib)]
++                             (let [lib (:lib (get nses-before ns))]
+                                (for [[ns {:keys [imports contribs]}] nses-before
+                                      :when (and (get imports lib) (not (get contribs lib)))]
+                                  ns)))
+@@ -5250,7 +5420,7 @@
+                       :when (nil? (@nses ns))]
+                 ; recompiling via ns and not via url because cljd/cljc shadowing
+                 (compile-namespace ns)))))
+-        (catch Exception e
++        (catch #?(:cljd Object :clj Exception) e
+           (reset! nses nses-before) ; avoid messy states
+           (throw e))))))
+ 

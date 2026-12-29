@@ -1,0 +1,5 @@
+# Local Amp state (scratch files, portals).
+/.amp/in/
+/.amp/portals/
+# Output of build-site.sh.
+/site/

@@ -1,0 +1,73 @@
+(ns example.todos
+  "A to-do list: add items, tap one to mark it done, swipe it away to delete."
+  (:require
+   ["package:flutter/material.dart" :as m]
+   [cljd.flutter :as f]))
+
+(def todos
+  (atom [{:id 1 :text "Open ClojureDart Pad" :done true}
+         {:id 2 :text "Edit this to-do list" :done false}
+         {:id 3 :text "Press Run to hot reload" :done false}]))
+
+(defn add-todo! [^m/TextEditingController controller]
+  (let [text (.trim (.-text controller))]
+    (when (seq text)
+      (swap! todos conj {:id (inc (reduce max 0 (map :id @todos))) :text text :done false})
+      (.clear controller))))
+
+(defn toggle! [id]
+  (swap! todos (fn [ts] (mapv #(cond-> % (= id (:id %)) (update :done not)) ts))))
+
+(defn delete! [id]
+  (swap! todos (fn [ts] (filterv #(not= id (:id %)) ts))))
+
+(defn todo-tile [{:keys [id text done]}]
+  (m/Dismissible
+    .key (m/ValueKey id)
+    .onDismissed (fn [_] (delete! id))
+    .background (m/Container .color m/Colors.red.shade100)
+    .child
+    (m/CheckboxListTile
+      .value done
+      .onChanged (fn [_] (toggle! id))
+      .controlAffinity m/ListTileControlAffinity.leading
+      .title (m/Text text
+               .style (when done
+                        (m/TextStyle
+                          .decoration m/TextDecoration.lineThrough
+                          .color m/Colors.grey))))))
+
+(defn main []
+  (f/run
+    (m/MaterialApp
+      .title "To-dos"
+      .theme (m/ThemeData .colorSchemeSeed m/Colors.teal .useMaterial3 true))
+    .home
+    (m/Scaffold .appBar (m/AppBar .title (m/Text "ClojureDart to-dos")))
+    .body
+    :managed [controller (m/TextEditingController)]
+    :watch [ts todos]
+    (m/Column
+      .children
+      [(m/Padding
+         .padding (m/EdgeInsets.all 16)
+         .child
+         (m/Row
+           .children
+           [(m/Expanded
+              .child
+              (m/TextField
+                .controller controller
+                .onSubmitted (fn [_] (add-todo! controller))
+                .decoration (m/InputDecoration
+                              .hintText "What needs doing?"
+                              .border (m/OutlineInputBorder))))
+            (m/SizedBox .width 12)
+            (m/FilledButton
+              .onPressed #(add-todo! controller)
+              .child (m/Text "Add"))]))
+       (m/Padding
+         .padding (m/EdgeInsets.symmetric .horizontal 16)
+         .child (m/Text (str (count (remove :done ts)) " of " (count ts) " left")))
+       (m/Expanded
+         .child (m/ListView .children (mapv todo-tile ts)))])))

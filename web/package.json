@@ -1,0 +1,21 @@
+{
+  "name": "cljdpad-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node tool/build.mjs",
+    "smoke": "node tool/smoke.mjs"
+  },
+  "dependencies": {
+    "@codemirror/commands": "^6.8.0",
+    "@codemirror/language": "^6.11.0",
+    "@codemirror/state": "^6.5.0",
+    "@codemirror/view": "^6.36.0",
+    "@lezer/highlight": "^1.2.1",
+    "@nextjournal/clojure-mode": "^0.3.5",
+    "esbuild": "^0.28.2"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.1"
+  }
+}

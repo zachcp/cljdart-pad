@@ -1,0 +1,99 @@
+(ns cljdpad.selfhosted
+  "The cljd compiler as a Dart library, with no JVM host.
+
+  It starts from a snapshot of a JVM compiler's state after the runtime
+  namespaces compiled (cljdpad.selfhost/snapshot). Macros and :inline fns,
+  which the JVM host evaluated, come from their compiled Dart functions
+  (cljdpad.host-fns), and Dart type information comes from analyzer answers
+  the JVM recorded. User code may not define macros."
+  (:require [cljd.compiler :as c]
+            [cljd.reader :as r]
+            [cljdpad.host-fns :as host-fns]))
+
+(def ^:private host-fn-keys [:macro-host-fn :inline :inline-pred :inline-arities])
+
+(defn- attach-host-fns
+  "Replaces the :cljdpad/host-fn placeholders of ns-sym's defs."
+  [ns-sym ns-map]
+  (reduce-kv
+    (fn [m sym v]
+      (if-not (and (symbol? sym) (map? v))
+        m
+        (assoc m sym
+          (cond-> v
+            (:meta v)
+            (update :meta
+              (fn [meta]
+                (reduce
+                  (fn [meta k]
+                    (if (= :cljdpad/host-fn (get meta k))
+                      (assoc meta k
+                        (or (get host-fns/fns [ns-sym sym k])
+                          (throw (ex-info (str "No compiled host fn for " ns-sym "/" sym " " k) {}))))
+                      meta))
+                  meta host-fn-keys)))
+            (= :cljdpad/host-fn (:contrib/expand v))
+            (assoc :contrib/expand
+              (case (:contrib/type v)
+                :protocol c/expand-protocol-impl
+                :multi-method c/expand-method-impl
+                (fn [_] nil)))))))
+    ns-map ns-map))
+
+(def ^:private state (atom nil))
+
+(defn- read-shared
+  "Reads EDN printed by cljdpad.selfhost/print-shared-edn, which prints a
+  repeated subtree once as #cljdpad/d form and refers to it as #cljdpad/r n."
+  [^String s]
+  (let [table #dart []]
+    (binding [*data-readers* {'cljdpad/d (fn [x] (.add table x) x)
+                              'cljdpad/r (fn [n] (aget table n))}]
+      (r/read-string s))))
+
+(defn load-state!
+  "Loads the compiler snapshot and analyzer answers, both EDN strings."
+  [^String snapshot ^String analyzer-answers]
+  (let [nses (read-shared snapshot)]
+    (reset! state
+      {:nses (reduce-kv (fn [m k v] (cond-> m (symbol? k) (assoc k (attach-host-fns k v)))) nses nses)
+       :analyzer-info (c/mk-dead-analyzer-info (read-shared analyzer-answers))})
+    (reset! c/nses (:nses @state))
+    nil))
+
+(defn- error-message [e]
+  (->> (iterate ex-cause e)
+    (take-while some?)
+    (map #(or (ex-message %) (str %)))
+    distinct
+    (interpose "\n")
+    (apply str)))
+
+(def stack-traces
+  "When true, compile errors include the Dart stack trace."
+  (atom false))
+
+(defn debug! [] (reset! stack-traces true) nil)
+
+(defn compile-source
+  "Compiles one ClojureDart namespace from source. Returns a Dart list:
+  [ns-name lib-path dart-source], or [nil nil error-message]."
+  [^String source]
+  (try
+    (binding [c/analyzer-info (:analyzer-info @state)
+              c/*hosted* false
+              c/*lib-path* "lib/"]
+      (let [ns (c/peek-ns source)
+            _ (when (nil? ns) (throw (ex-info "The source has no (ns ...) form." {})))
+            [path] (c/ns-to-paths ns)
+            libs (atom {})]
+        (binding [c/*find-source* #(when (= % path) source)
+                  c/*write-lib* (fn [lib text] (swap! libs assoc lib text))]
+          (c/recompile #{ns} 0))
+        (let [lib (get-in @c/nses [ns :lib])]
+          #dart [(str ns) (subs lib (count "lib/")) (get @libs lib)])))
+    (catch Object e st
+      #dart [nil nil (cond-> (error-message e)
+                       @stack-traces (str "\n"
+                                       (or (some #(::c/dart-stack-trace (ex-data %)) (take-while some? (iterate ex-cause e)))
+                                         st)))])))

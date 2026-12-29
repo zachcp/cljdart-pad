@@ -1,0 +1,8 @@
+name: cljdpad_web
+description: In-browser ClojureDart playground frontend (spike).
+publish_to: none
+environment:
+  sdk: ^3.14.0
+dependencies:
+  dartpad: 0.2.2
+  web: ^1.1.1

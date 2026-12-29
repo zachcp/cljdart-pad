@@ -1,0 +1,83 @@
+# Builds ClojureDart Pad as a static site, runs every sample in Chromium, and
+# deploys it to GitHub Pages from main. Enable Pages with source "GitHub
+# Actions" in the repository settings.
+name: Pages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: DeLaGuardo/setup-clojure@13.8.0
+        with:
+          cli: latest
+      - uses: subosito/flutter-action@v2.24.0
+        with:
+          flutter-version: 3.50.4
+          channel: stable
+          cache: true
+          pub-cache: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.gitlibs
+          key: clojure-${{ hashFiles('compiler/deps.edn') }}
+      # Building the DartPad SDK takes a few minutes; it depends only on
+      # Flutter and package:dartpad. build-site.sh rebuilds it if stale.
+      - uses: actions/cache@v6
+        with:
+          path: web/build/dartpad_sdk
+          key: dartpad-sdk-flutter-3.50.4-${{ hashFiles('web/pubspec.lock') }}
+
+      - run: ./build-site.sh site
+
+      - name: Run every sample from the static site
+        working-directory: web
+        run: |
+          npx playwright install --with-deps chromium
+          (cd ../site && python3 -m http.server 8000 > /dev/null 2>&1 &)
+          node tool/smoke.mjs http://localhost:8000/
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

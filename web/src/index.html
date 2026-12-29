@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ClojureDart Pad</title>
+  <link rel="icon" href="logo.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <script src="bridge.js" defer></script>
+  <script src="app.js" type="module"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="logo.svg" alt="" width="28" height="28">
+      <span class="brand-name">ClojureDart <em>Pad</em></span>
+    </div>
+    <div class="pipeline" id="pipeline" aria-live="polite">
+      <span class="step" data-step="cljd"><span class="dot"></span>cljd → Dart</span>
+      <span class="arrow">›</span>
+      <span class="step" data-step="ddc"><span class="dot"></span>Dart → JS <small>in-browser Wasm</small></span>
+      <span class="arrow">›</span>
+      <span class="step" data-step="run"><span class="dot"></span>Flutter</span>
+    </div>
+    <div class="actions">
+      <span class="status" id="status">Starting…</span>
+      <button class="btn ghost" id="restart" title="Hot restart (⇧⌘↵)" disabled>Restart</button>
+      <button class="btn primary" id="run" title="Run · hot reload (⌘↵)" disabled>
+        <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M7 4.5v15l13-7.5z"/></svg>
+        Run
+      </button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="sidebar">
+      <div class="sidebar-head">
+        <h2>Samples</h2>
+        <input id="filter" type="search" placeholder="Filter samples or widgets" autocomplete="off">
+      </div>
+      <ul id="samples" class="samples"></ul>
+      <footer class="sidebar-foot">
+        Ports of Flutter cookbook recipes from
+        <a href="https://github.com/Tensegritics/ClojureDart/tree/main/samples" target="_blank" rel="noopener">ClojureDart/samples</a>.
+      </footer>
+    </aside>
+
+    <section class="editor-pane">
+      <div class="pane-head">
+        <div class="file-tab"><span class="file-icon">λ</span><span id="filename">counter.cljd</span></div>
+        <p class="sample-desc" id="description"></p>
+      </div>
+      <div id="editor" class="editor"></div>
+      <div class="concepts" id="concepts"></div>
+    </section>
+
+    <section class="output-pane">
+      <div class="device">
+        <div class="device-bar"><span></span><span></span><span></span><div class="device-title" id="device-title">Preview</div></div>
+        <div id="preview" class="preview">
+          <div class="placeholder" id="placeholder">
+            <div class="spinner"></div>
+            <p id="placeholder-text">Loading the Dart toolchain into your browser…</p>
+            <small>The Dart compiler and pub run here as WebAssembly in a Web Worker.</small>
+          </div>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="tabs" role="tablist">
+          <button role="tab" class="tab active" data-tab="console">Console <span class="badge" id="console-count"></span></button>
+          <button role="tab" class="tab" data-tab="dart">Generated Dart</button>
+        </div>
+        <div class="tab-body active" id="console" data-tab="console"></div>
+        <pre class="tab-body dart" id="dart" data-tab="dart"><span class="muted">Run a sample to see the Dart that ClojureDart emits.</span></pre>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

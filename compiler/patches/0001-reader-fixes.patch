@@ -1,0 +1,38 @@
+diff --git a/clj/src/cljd/reader.cljd b/clj/src/cljd/reader.cljd
+index b75fe43..4f377e2 100644
+--- a/clj/src/cljd/reader.cljd
++++ b/clj/src/cljd/reader.cljd
+@@ -221,10 +221,12 @@
+                      (.-length! stack n-2)
+                      (.add q (mk-coll items))
+                      (inc from))
+-                   (let [from (read state s from to)]
++                   ;; dispatch, not read: read would skip past a comment or
++                   ;; #_ form and fail on the closing delimiter after it.
++                   (let [from (dispatch state s from to)]
+                      (if (neg? from)
+                        from
+-                       (recur from))))
++                       (recur (skip-space s from to)))))
+                  :else -1)))))]
+     (fn
+       ([^ReaderState state] (throw (Exception "EOF encoutered, expecting closing delimiter.")))
+@@ -504,7 +506,7 @@
+                         "%" 1
+                         "%&" -1
+                         (or
+-                          (let [n (interpret-token token)]
++                          (let [n (interpret-token (subs token 1))]
+                             (when (dart/is? n num)
+                               (let [n (.toInt ^num n)]
+                                 (when (or (pos? n) (= -1 n))
+@@ -515,7 +517,8 @@
+                     (. args-env "[]=" n sym)
+                     sym))))))
+         _ (.add stack post)
+-        from (read-token state s from to)]
++        ;; dispatch passes the index after the %; the token includes it.
++        from (read-token state s (dec from) to)]
+     (if (neg? from)
+       from
+       (post state s from to))))

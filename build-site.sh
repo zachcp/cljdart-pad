@@ -25,6 +25,10 @@ if [ "$(jq -r .properties.flutterVersion web/build/dartpad_sdk/version.json 2>/d
   rm -rf web/build/dartpad_sdk/devtools web/build/dartpad_sdk/*.map
 fi
 
+# dartpad setup bundles only the SDK packages it knows about; flutter_gpu (and
+# anything else under bin/cache/pkg) is missing, so add it back for flutter_scene.
+python3 web/tool/inject_sdk_pkg.py web/build/dartpad_sdk flutter_gpu "$flutter_root"
+
 # The JVM compile service compiles the cljd runtime and builds the
 # self-hosted compiler's inputs. It is only needed during the build.
 (cd compiler && CLJDPAD_DEV=1 exec clojure -M:serve "$port") > /tmp/cljdpad-build-service.log 2>&1 &

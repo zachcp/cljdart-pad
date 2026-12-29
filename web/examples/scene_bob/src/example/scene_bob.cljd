@@ -1,0 +1,38 @@
+(ns example.scene-bob
+  "fscene.dev core concepts: a cube that bobs up and down like the Bob component."
+  (:require
+   ["package:flutter_scene/scene.dart" :as s]
+   ["package:flutter/material.dart" :as m]
+   ["package:vector_math/vector_math.dart" :as vm]
+   ["dart:math" :as math]
+   [cljd.flutter :as f]))
+
+(defn bob-scene []
+  (f/widget
+   :managed [scene (s/Scene.)
+             mesh (s/Mesh (s/CuboidGeometry (vm/Vector3 1 1 1) .debugColors true)
+                          (s/UnlitMaterial.))
+             node (s/Node .mesh mesh)]
+   :let [attached (atom false)
+]   (m/Scaffold
+     .appBar (m/AppBar .title (m/Text "Scene bob"))
+     .body
+     (s/SceneView
+       scene
+       .camera
+       (s/PerspectiveCamera .position (vm/Vector3 0 0 5) .target (vm/Vector3 0 0 0))
+       .onTick
+       (fn [elapsed dt]
+         (when-not @attached
+           (do (.add scene node) (reset! attached true)))
+         (let [t (/ (.-inMicroseconds elapsed) 1000000.0)]
+           (.setTranslationRaw (.-localTransform node) 0.0 (* (math/sin (* t 2.0)) 0.5) 0.0)
+           (.markTransformDirty node))
+         nil))))) 
+
+(defn main []
+  (f/run
+    (m/MaterialApp
+      .title "Scene bob"
+      .theme (m/ThemeData .colorSchemeSeed m/Colors.indigo .useMaterial3 true)
+      .home (bob-scene))))

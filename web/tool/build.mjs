@@ -63,10 +63,12 @@ function samples(dir, topics) {
     .sort((a, b) => (a.id === 'counter' ? -1 : b.id === 'counter' ? 1 : a.title.localeCompare(b.title)));
 }
 
-writeFileSync(join(out, 'samples.json'), JSON.stringify([
-  ...samples(join(root, 'examples'), {}),
-  ...samples(join(cljd, 'samples'), readmeTopics()),
-]));
+// Upstream samples first, then the playground's own examples, scenes last.
+const upstream = samples(join(cljd, 'samples'), readmeTopics());
+const own = samples(join(root, 'examples'), {});
+const scenes = own.filter((s) => /scene/.test(s.id));
+const rest = own.filter((s) => !/scene/.test(s.id));
+writeFileSync(join(out, 'samples.json'), JSON.stringify([...upstream, ...rest, ...scenes]));
 copyFileSync(join(cljd, 'logo.svg'), join(out, 'logo.svg'));
 for (const f of ['index.html', 'style.css', 'cljd_worker.js', 'sw.js']) copyFileSync(join(root, 'src', f), join(out, f));
 

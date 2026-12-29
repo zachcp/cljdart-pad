@@ -260,6 +260,43 @@ async function compileCljd(source) {
   return (await compileOnServer(source)) ?? { error: 'The ClojureDart compiler failed to load.', where: 'browser' };
 }
 
+// --- Hot reload or restart -------------------------------------------------------
+
+// Dart hot reload swaps in new code but never re-runs main or recomputes a
+// value that already exists, such as a top-level (def home (f/widget ...))
+// that main captured. So when a top-level def value changes, Run hot restarts
+// instead. Other edits, including widgets inside main's f/run (cljd compiles
+// them to widget classes), hot reload and keep state.
+
+// Top-level (def ...) forms of cljd source as [name, text], with whitespace
+// collapsed.
+function restartForms(source) {
+  const forms = new Map();
+  let depth = 0, start = -1;
+  for (let i = 0; i < source.length; i++) {
+    const c = source[i];
+    if (c === ';') { while (i < source.length && source[i] !== '\n') i++; }
+    else if (c === '\\') i++; // character literal, such as \(
+    else if (c === '"') { for (i++; i < source.length && source[i] !== '"'; i++) if (source[i] === '\\') i++; }
+    else if ('([{'.includes(c)) { if (depth++ === 0) start = i; }
+    else if (')]}'.includes(c) && depth > 0 && --depth === 0) {
+      const form = source.slice(start, i + 1);
+      const m = form.match(/^\(def\s+(?:\^\S+\s+)*([^\s()\[\]{}]+)/);
+      if (m) forms.set(m[1], form.replace(/\s+/g, ' '));
+    }
+  }
+  return forms;
+}
+
+let lastRun = null; // {ns, forms} of the last successful run
+
+// Names of the restart forms that differ from the last run of ns.
+function changedRestartForms(ns, forms) {
+  if (lastRun?.ns !== ns) return [];
+  const names = new Set([...forms.keys(), ...lastRun.forms.keys()]);
+  return [...names].filter((n) => forms.get(n) !== lastRun.forms.get(n));
+}
+
 // --- Run ----------------------------------------------------------------------
 
 let running = false;
@@ -281,7 +318,8 @@ async function run(mode) {
     step('cljd', 'busy');
     status('Compiling ClojureDart…');
     const t0 = performance.now();
-    const result = await compileCljd(editor.state.doc.toString());
+    const source = editor.state.doc.toString();
+    const result = await compileCljd(source);
     if (result.error) {
       step('cljd', 'fail');
       const line = Number(result.error.match(/line:? (\d+)/)?.[1]) || null;
@@ -306,7 +344,12 @@ async function run(mode) {
     status('Compiling Dart in browser…');
     const t1 = performance.now();
     if (mode === 'fresh') await runtime.stop();
-    const how = await runtime.run(result.files, result.ns, result.lib, ui.preview, !!mode, (level, message) => {
+    const forms = restartForms(source);
+    const changed = mode ? [] : changedRestartForms(result.ns, forms);
+    if (changed.length) {
+      log('info', `Hot restarting: ${changed.join(', ')} changed, and hot reload keeps the values of top-level defs.`);
+    }
+    const how = await runtime.run(result.files, result.ns, result.lib, ui.preview, !!mode || changed.length > 0, (level, message) => {
       // cljd.flutter prints a REPL handshake marker on start; it is not app output.
       if (message.trim() !== '[* RDY)_') log(level === 'log' ? '' : level, message);
     });
@@ -314,6 +357,7 @@ async function run(mode) {
     step('run', 'done');
     ui.placeholder.classList.add('hidden');
     const verb = { run: 'Started', reload: 'Hot reloaded', restart: 'Hot restarted' }[how];
+    lastRun = { ns: result.ns, forms };
     log('ok', `${verb} ${result.ns} · cljd→Dart ${cljdTime} (${result.where}) · Dart→JS ${secs(t1)} (browser)`);
     status(`${verb} · ${secs(t0)}`);
   } catch (e) {
